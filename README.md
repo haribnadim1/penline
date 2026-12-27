@@ -22,7 +22,7 @@ CPU, memory, battery, charging watts and heavy apps, one click from your menu ba
 
 <img align="right" src="docs/summary.png" width="288" alt="Penline menu bar summary with CPU, memory, battery and charging power">
 
-A small yellow icon lives in your menu bar. Click it for the short story: how busy the Mac is, whether memory is tight, how fast it charges, and which app is the heaviest.
+A small yellow icon lives in your menu bar. Click it for the short story: how busy the Mac is, whether memory is tight, how fast it charges, and how much of your Claude and Codex limits is used.
 
 **Details** opens the full window. Close the window and the icon stays. **Quit Penline** closes everything. Hold Command and drag the icon to move it.
 
@@ -36,6 +36,7 @@ A small yellow icon lives in your menu bar. Click it for the short story: how bu
 - **Time until 5%**, or any level you pick.
 - **Every app in one line.** Helper processes are counted with the app they belong to. Open an app to see each one.
 - **What is that process?** Short explanations for many of the strange macOS names.
+- **Claude and Codex limits.** The five-hour limit in the menu bar summary, and the weekly one in the full window, with the time each resets. Only shown if you use them. See [AI usage](#ai-usage).
 - **Search and sort** by CPU, memory or energy.
 - **Three looks: Glass, White and Black.** Light mode, or a true black dark mode for OLED screens. Switch at the top right of the window. CPU is blue, memory is green, battery and energy are yellow. Red-orange always means "look here".
 
@@ -44,10 +45,21 @@ A small yellow icon lives in your menu bar. Click it for the short story: how bu
 - **Native.** Real Mac controls through AppKit. No Electron and no web view.
 - **Nearly asleep when hidden:** 0.01 s of processor time in 4 minutes.
 - **About 1.6% of one core** with the window open, plus about 0.9% for the macOS tools it reads from.
-- **Private.** No account, no tracking. Penline goes online only when you click Update, and then only to GitHub.
+- **Private.** No account, no tracking. Penline itself goes online only when you click Update, and then only to GitHub. For AI usage it asks your own Claude Code and Codex tools, and those go online with your own login.
 - **Safe.** It only reads. Apart from updating itself when you ask, the one exception is Quit: you pick an app and confirm, and Penline asks it to quit. It never force-quits, and does not offer Quit for parts of macOS.
 
 These were measured on a MacBook Air M2 with 8 GB. See [Measured cost](#measured-cost) for how, and what is not measured yet.
+
+## AI usage
+
+Penline shows how much of your Claude and Codex limits you have used. It asks the tools that are already on your Mac:
+
+- **Claude:** `claude -p /usage`, from [Claude Code](https://code.claude.com). It uses no tokens.
+- **Codex:** the Codex tool inside the ChatGPT app, or the `codex` command. This covers Codex, not normal ChatGPT chats.
+
+You see only your own numbers. Penline never reads your passwords or login keys, and sends the numbers nowhere. If a tool is missing or not signed in, its bar is not there.
+
+It asks only while Penline is on screen, at most every 5 minutes, or when you click the small round arrow. One check takes a few seconds, and for that moment the tools use about 85 MB (Codex) and 160 MB (Claude), one after the other. Turn it off with **View > Show AI Usage**.
 
 ## Pick your look
 
@@ -61,9 +73,11 @@ The pictures are drawn by the app itself with real readings. On a real screen, G
 
 You need a Mac with Apple Silicon (M1 or newer) and macOS 26 or newer. It was made and tested on a MacBook Air M2.
 
-1. Download `Penline.zip` from [Releases](../../releases/latest) and double-click it to unpack.
-2. Move `Penline.app` to Applications and open it. macOS will say it cannot check the app, because it is not signed with a paid Apple developer account.
-3. Go to System Settings > Privacy & Security, scroll down, and click **Open Anyway**. You only do this once.
+1. Download `Penline.zip` from [Releases](../../releases/latest), double-click it, and drag `Penline.app` to **Applications**.
+2. Open Penline. macOS says it cannot check the app. Click **Done**.
+3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
+
+That is it, and you only do it once. macOS asks because the app is not signed with a paid Apple developer account. Penline needs no other permission to run. If macOS ever blocks an update, Penline shows a button that opens the right Settings page.
 
 **Updating:** click **Update** at the top of the window. Penline looks on GitHub, asks you, checks the download against the checksum GitHub lists, swaps itself and opens again. It never checks on its own. Version 1.0.0 has no Update button, so download once more from there.
 

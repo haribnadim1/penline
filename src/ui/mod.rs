@@ -1,4 +1,5 @@
 //! Native AppKit window. Everything here runs on the main thread.
+mod ai;
 mod app;
 mod capture;
 mod list;

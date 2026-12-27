@@ -1,6 +1,6 @@
 //! Window, menus, and the flow from a snapshot to the screen.
-use super::{capture::{Capture, Step}, look::{Look, Pane, Place}, list::{List, PAD, Selection}, recorder::{self, Recorder}, summary::{self, Summary}, theme::{MARGIN, fill, rect, theme}};
-use crate::{engine::Engine, explain::*, model::*, safety::quit_check, update};
+use super::{ai::{self, AiUsage}, capture::{Capture, Step}, look::{Look, Pane, Place}, list::{List, PAD, Selection}, recorder::{self, Recorder}, summary::{self, Summary}, theme::{MARGIN, fill, rect, theme}};
+use crate::{engine::Engine, explain::*, model::*, safety::quit_check, update, usage::{self, Usage}};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::{
@@ -26,6 +26,12 @@ const BAR_H: f64 = 54.0;
 const BAR_GAP: f64 = 10.0;
 const GAP: f64 = 12.0;
 const TITLE_BAR: f64 = 32.0;
+/// The AI tools are asked at most this often, and only while Penline is on screen.
+const USAGE_EVERY: Duration = Duration::from_secs(300);
+const USAGE_OLD: Duration = Duration::from_secs(1800);
+/// Side of the small round-arrow button.
+const REFRESH: f64 = 20.0;
+const HIDE_AI_KEY: &str = "hideAIUsage";
 const TITLE_LINE: f64 = 26.0;
 /// NSTextField draws its text this far inside its frame.
 const FIELD_INSET: f64 = 2.0;
@@ -98,6 +104,8 @@ struct Parts {
     title: Label,
     detail: Label,
     recorder: Retained<Recorder>,
+    ai: Retained<AiUsage>,
+    ai_refresh: Retained<NSButton>,
     segments: Retained<NSSegmentedControl>,
     search: Retained<NSSearchField>,
     list: Retained<List>,
@@ -133,8 +141,8 @@ impl Content {
         // SAFETY: initWithFrame: is NSView's designated initialiser.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0.0, 0.0, 900.0, 740.0)] };
         // In reading order, which is also the Tab order.
-        let views: [&NSView; 10] = [
-            &parts.title.field, &parts.detail.field, &parts.recorder, &parts.segments, &parts.search,
+        let views: [&NSView; 12] = [
+            &parts.title.field, &parts.detail.field, &parts.recorder, &parts.ai, &parts.ai_refresh, &parts.segments, &parts.search,
             parts.list.scroll(), &parts.bar.view, &parts.name.field, &parts.about.field, &parts.quit,
         ];
         for v in views { this.addSubview(v); }
@@ -165,11 +173,17 @@ impl Content {
         self.place_headline();
 
         let recorder_y = HEADLINE_TOP + HEADLINE_H + GAP;
-        let shared = height - recorder_y - BAR_H - BAR_GAP - TOOLBAR_H - 2.0 * GAP;
+        let ai_h = if p.ai.isHidden() { 0.0 } else { ai::HEIGHT + GAP };
+        let shared = height - recorder_y - ai_h - BAR_H - BAR_GAP - TOOLBAR_H - 2.0 * GAP;
         let recorder_h = (shared * 0.47).floor().clamp(recorder::MIN_HEIGHT, 340.0);
         p.recorder.setFrame(rect(MARGIN, recorder_y, w, recorder_h));
 
-        let toolbar_y = recorder_y + recorder_h + GAP;
+        let ai_y = recorder_y + recorder_h + GAP;
+        p.ai.setFrame(rect(MARGIN, ai_y, w - REFRESH - GAP, ai::HEIGHT));
+        p.ai_refresh.setFrame(rect(MARGIN + w - REFRESH, ai_y + ((ai::HEIGHT - REFRESH) / 2.0).floor(), REFRESH, REFRESH));
+        p.ai_refresh.setHidden(p.ai.isHidden());
+
+        let toolbar_y = recorder_y + recorder_h + GAP + ai_h;
         let segments = p.segments.frame().size;
         p.segments.setFrame(rect(MARGIN, toolbar_y + ((TOOLBAR_H - segments.height) / 2.0).floor(), segments.width, segments.height));
         p.search.setFrame(rect(MARGIN + w - 220.0, toolbar_y, 220.0, TOOLBAR_H));
@@ -224,6 +238,12 @@ struct AppIvars {
     pending: RefCell<Option<Pending>>,
     notice: RefCell<Option<Notice>>,
     ready: Cell<bool>,
+    usage: RefCell<Usage>,
+    usage_asked: Cell<Option<Instant>>,
+    usage_busy: Cell<bool>,
+    ai_item: OnceCell<Retained<NSMenuItem>>,
+    /// The one in the summary.
+    refresh: OnceCell<Retained<NSButton>>,
     /// Behind the window and behind the summary.
     panes: RefCell<Vec<Pane>>,
     looks: OnceCell<Retained<NSSegmentedControl>>,
@@ -312,6 +332,12 @@ define_class!(
         #[unsafe(method(quitSelected:))]
         fn quit_selected(&self, _sender: Option<&AnyObject>) { self.ask_to_quit(); }
 
+        #[unsafe(method(refreshAI:))]
+        fn refresh_clicked(&self, _sender: Option<&AnyObject>) { self.follow_usage(true); }
+
+        #[unsafe(method(toggleAI:))]
+        fn ai_clicked(&self, _sender: Option<&AnyObject>) { self.toggle_ai(); }
+
         #[unsafe(method(checkForUpdate:))]
         fn check_clicked(&self, _sender: Option<&AnyObject>) { self.check_for_update(); }
 
@@ -395,6 +421,11 @@ impl App {
             pending: RefCell::new(None),
             notice: RefCell::new(None),
             ready: Cell::new(false),
+            usage: RefCell::default(),
+            usage_asked: Cell::new(None),
+            usage_busy: Cell::new(false),
+            ai_item: OnceCell::new(),
+            refresh: OnceCell::new(),
             panes: RefCell::default(),
             looks: OnceCell::new(),
             updater: OnceCell::new(),
@@ -570,8 +601,9 @@ impl App {
     }
 
     fn update_failed(&self, why: &str) {
-        self.ask("Penline was not updated", why, &["Open Download Page", "Cancel"], |_| {
-            if let Some(url) = NSURL::URLWithString(&NSString::from_str(update::PAGE)) { NSWorkspace::sharedWorkspace().openURL(&url); }
+        let (button, page) = if why == update::BLOCKED { ("Open Settings", update::PERMISSION_PAGE) } else { ("Open Download Page", update::PAGE) };
+        self.ask("Penline was not updated", why, &[button, "Cancel"], move |_| {
+            if let Some(url) = NSURL::URLWithString(&NSString::from_str(page)) { NSWorkspace::sharedWorkspace().openURL(&url); }
         });
     }
 
@@ -636,7 +668,8 @@ impl App {
         let parts = Parts {
             title: Label::new(&t.title, &t.ink, 1, mtm),
             detail: Label::new(&t.body, &t.quiet, 2, mtm),
-            recorder: Recorder::new(mtm),
+            recorder: Recorder::new(mtm), ai: AiUsage::new(mtm),
+            ai_refresh: self.refresh_button(mtm),
             segments,
             search,
             list: List::new(self.ivars().metric.get(), mtm),
@@ -655,6 +688,7 @@ impl App {
     fn show(&self, s: Snapshot) {
         let (Some(content), Some(p)) = (self.ivars().content.get(), self.parts()) else { return };
         self.ivars().ready.set(true);
+        self.follow_usage(false);
         if let (true, Some(v)) = (self.summary_open() || self.ivars().capture.is_some(), self.ivars().summary.get()) { v.update(&s); }
         if self.ivars().capture.is_none() && !self.window_visible() { return; }
         content.show_headline(&headline(&s));
@@ -678,6 +712,78 @@ impl App {
         if self.ivars().capture.is_some() { return; } // Its window is never on screen.
         let Some(engine) = self.ivars().engine.get() else { return };
         engine.set_visible(self.window_visible() || self.summary_open());
+        self.follow_usage(false);
+    }
+
+    // ---- Claude and Codex ----
+
+    /// Asks the tools again when it is time and someone is looking, or `now` because of a click.
+    fn follow_usage(&self, now: bool) {
+        let iv = self.ivars();
+        if iv.usage_busy.get() || !(iv.capture.is_some() || self.window_visible() || self.summary_open()) { return; }
+        let age = iv.usage_asked.get().map(|t| t.elapsed());
+        if !now && age.is_some_and(|a| a < USAGE_EVERY) { return; }
+        if NSUserDefaults::standardUserDefaults().boolForKey(&NSString::from_str(HIDE_AI_KEY)) { return; }
+        iv.usage_asked.set(Some(Instant::now()));
+        let next = iv.usage.borrow().checking(age.is_none_or(|a| a > USAGE_OLD));
+        let nothing = next.shown().next().is_none();
+        self.set_usage(next);
+        if nothing { return; }
+        self.usage_working(true);
+        std::thread::spawn(|| {
+            let (claude, codex) = usage::read();
+            DispatchQueue::main().exec_async(move || {
+                let Some(a) = app() else { return };
+                a.usage_working(false);
+                // Switched off while waiting.
+                if a.ivars().usage_asked.get().is_none() { return; }
+                let next = a.ivars().usage.borrow().answered(claude, codex);
+                a.set_usage(next);
+            });
+        });
+    }
+
+    /// The refresh buttons are grey while the tools are being asked.
+    fn usage_working(&self, working: bool) {
+        self.ivars().usage_busy.set(working);
+        for b in [self.parts().map(|p| &p.ai_refresh), self.ivars().refresh.get()].into_iter().flatten() { b.setEnabled(!working); }
+    }
+
+    fn refresh_button(&self, mtm: MainThreadMarker) -> Retained<NSButton> {
+        let words = ns_string!("Refresh Claude and Codex usage");
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(ns_string!("arrow.clockwise"), Some(words)).unwrap_or_default();
+        // SAFETY: the action exists on this class, and the delegate lives as long as the process.
+        let b = unsafe { NSButton::buttonWithImage_target_action(&image, Some(self), Some(sel!(refreshAI:)), mtm) };
+        b.setBordered(false);
+        b.setContentTintColor(Some(&theme().quiet));
+        b.setToolTip(Some(words));
+        b.setAccessibilityLabel(Some(words));
+        b
+    }
+
+    fn set_usage(&self, usage: Usage) {
+        let iv = self.ivars();
+        if let Some(p) = self.parts() { p.ai.update(&usage); }
+        if let Some(c) = iv.content.get() { c.place(); }
+        if let Some(s) = iv.summary.get() {
+            s.update_usage(&usage);
+            let size = NSSize::new(summary::WIDTH, summary::height(&usage));
+            // SAFETY: the summary's superview is the popover's content view, which outlives this call.
+            if let Some(v) = unsafe { s.superview() } { v.setFrameSize(size); }
+            s.setFrame(rect(0.0, summary::BUTTONS_H, size.width, size.height - summary::BUTTONS_H));
+            if let Some(p) = iv.popover.get() { p.setContentSize(size); }
+            if let Some(b) = iv.refresh.get() { b.setHidden(usage.shown().next().is_none()); }
+        }
+        *iv.usage.borrow_mut() = usage;
+    }
+
+    fn toggle_ai(&self) {
+        let (defaults, key) = (NSUserDefaults::standardUserDefaults(), NSString::from_str(HIDE_AI_KEY));
+        let hide = !defaults.boolForKey(&key);
+        defaults.setBool_forKey(hide, &key);
+        if let Some(i) = self.ivars().ai_item.get() { i.setState(if hide { NSControlStateValueOff } else { NSControlStateValueOn }); }
+        self.ivars().usage_asked.set(None);
+        if hide { self.set_usage(Usage::default()) } else { self.follow_usage(false) }
     }
 
     fn window_visible(&self) -> bool {
@@ -691,7 +797,8 @@ impl App {
     fn summary_open(&self) -> bool { self.ivars().popover.get().is_some_and(|p| p.isShown()) }
 
     fn build_summary(&self, mtm: MainThreadMarker) {
-        use summary::{BUTTONS_H, HEIGHT, WIDTH};
+        use summary::{BUTTONS_H, WIDTH};
+        let height = summary::height(&self.ivars().usage.borrow());
         // Left-most of the icons by default: the number is the distance from the right. A Command-drag wins later.
         let (defaults, key) = (NSUserDefaults::standardUserDefaults(), ns_string!("NSStatusItem Preferred Position Penline"));
         if self.ivars().capture.is_none() && defaults.objectForKey(key).is_none() { defaults.setInteger_forKey(5000, key); }
@@ -710,9 +817,9 @@ impl App {
         let pane = Pane::new(Place::Summary, self.ivars().capture.is_some(), mtm);
         let view = pane.view.clone();
         self.ivars().panes.borrow_mut().push(pane);
-        view.setFrame(rect(0.0, 0.0, WIDTH, HEIGHT));
+        view.setFrame(rect(0.0, 0.0, WIDTH, height));
         let body = Summary::new(mtm);
-        body.setFrame(rect(0.0, BUTTONS_H, WIDTH, HEIGHT - BUTTONS_H));
+        body.setFrame(rect(0.0, BUTTONS_H, WIDTH, height - BUTTONS_H));
         // SAFETY: as above.
         let (details, quit) = unsafe {
             (NSButton::buttonWithTitle_target_action(ns_string!("Details"), Some(self), Some(sel!(openDetails:)), mtm),
@@ -726,14 +833,19 @@ impl App {
         quit.setFont(Some(&theme().small));
         quit.sizeToFit();
         quit.setFrameOrigin(NSPoint::new(16.0, 12.0 + ((26.0 - quit.frame().size.height) / 2.0).floor()));
-        for v in [&*body as &NSView, &quit, &details] { view.addSubview(v); }
+        let refresh = self.refresh_button(mtm);
+        refresh.setFrame(rect(WIDTH - 16.0 - 96.0 - GAP - REFRESH, 12.0 + (26.0 - REFRESH) / 2.0, REFRESH, REFRESH));
+        refresh.setHidden(self.ivars().usage.borrow().shown().next().is_none());
+        refresh.setEnabled(!self.ivars().usage_busy.get());
+        for v in [&*body as &NSView, &quit, &refresh, &details] { view.addSubview(v); }
+        let _ = self.ivars().refresh.set(refresh);
 
         let controller = NSViewController::new(mtm);
         controller.setView(&view);
         let popover = NSPopover::new(mtm);
         popover.setBehavior(NSPopoverBehavior::Transient);
         popover.setAnimates(false);
-        popover.setContentSize(NSSize::new(WIDTH, HEIGHT));
+        popover.setContentSize(NSSize::new(WIDTH, height));
         popover.setContentViewController(Some(&controller));
         popover.setDelegate(Some(ProtocolObject::from_ref(self)));
         let _ = self.ivars().status.set(status);
@@ -932,6 +1044,17 @@ impl App {
             unsafe { item.setTarget(Some(self)) };
         }
         separator(&view);
+        let ai = add(&view, "Show AI Usage", Some(sel!(toggleAI:)), "");
+        ai.setTag(-1);
+        // SAFETY: as above.
+        unsafe { ai.setTarget(Some(self)) };
+        let hidden = NSUserDefaults::standardUserDefaults().boolForKey(&NSString::from_str(HIDE_AI_KEY));
+        ai.setState(if hidden { NSControlStateValueOff } else { NSControlStateValueOn });
+        let _ = self.ivars().ai_item.set(ai);
+        let again = add(&view, "Refresh AI Usage", Some(sel!(refreshAI:)), "r");
+        again.setTag(-1);
+        // SAFETY: as above.
+        unsafe { again.setTarget(Some(self)) };
         let find = add(&view, "Find", Some(sel!(findInList:)), "f");
         // SAFETY: as above.
         unsafe { find.setTarget(Some(self)) };

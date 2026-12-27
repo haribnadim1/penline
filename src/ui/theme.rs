@@ -19,6 +19,8 @@ pub struct Theme {
     pub hairline: Retained<NSColor>,
     pub grid: Retained<NSColor>,
     pub cpu: Retained<NSColor>,
+    pub claude: Retained<NSColor>,
+    pub codex: Retained<NSColor>,
     pub memory: Retained<NSColor>,
     pub power: Retained<NSColor>,
     /// Area under the power line.
@@ -35,7 +37,7 @@ pub struct Theme {
     pub small: Retained<NSFont>,
 
     pub label: Style,
-    /// The charging line, orange: large in the window, small in the summary.
+    /// The charging line, or the time left on battery, purple: large in the window, small in the summary.
     pub charging: Style,
     pub note_charging: Style,
     pub note: Style,
@@ -149,11 +151,13 @@ impl Theme {
         let ground = dynamic(0xFFFFFF, 0x000000, 0xFFFFFF, 0x000000);
         let panel = dynamic(0xF4F6F5, 0x101211, 0xFFFFFF, 0x000000);
         let selection = dynamic(0xD9DFDC, 0x303836, 0xC4CDC9, 0x46504D);
-        let orange = dynamic(0xDB6300, 0xFF9F2E, 0x7A3400, 0xFFBE70);
+        let purple = dynamic(0x8226D9, 0xC98BFF, 0x54109A, 0xE2C2FF);
         let ink = dynamic(0x1B211F, 0xE6EBE8, 0x000000, 0xFFFFFF);
         let quiet = dynamic(0x55605B, 0x9BA6A1, 0x2C3431, 0xD2D9D6);
         let hairline = dynamic(0xCDD4D0, 0x343B38, 0x6F7974, 0x8E9994);
         let grid = dynamic(0xE1E6E3, 0x232927, 0xC4CBC7, 0x3E4643);
+        let claude = dynamic(0xF07018, 0xFF8A3D, 0xA84600, 0xFFB07A);
+        let codex = dynamic(0xA100FF, 0xBC3BFF, 0x6A00A8, 0xDC97FF);
         let cpu = dynamic(0x0A7BD1, 0x4DB5FF, 0x00508F, 0x8ACFFF);
         let memory = dynamic(0x168F5C, 0x3DD598, 0x0A5E3B, 0x7BEFC0);
         let power = dynamic(0xE0A000, 0xFFCB2E, 0x8A6000, 0xFFDD70);
@@ -181,8 +185,8 @@ impl Theme {
         };
         Self {
             label: Style::new(&body_strong, &ink, left),
-            charging: Style::new(&body_strong, &orange, left),
-            note_charging: Style::new(&small, &orange, left),
+            charging: Style::new(&body_strong, &purple, left),
+            note_charging: Style::new(&small, &purple, left),
             note: Style::new(&small, &quiet, left),
             note_ink: Style::new(&small, &ink, left),
             note_right: Style::new(&small, &quiet, right),
@@ -195,7 +199,7 @@ impl Theme {
             row_aside: pair(&small, &quiet, left),
             row_value: pair(&body_strong, &ink, right),
             row_value_quiet: pair(&body, &quiet, right),
-            selection, ground, panel, ink, quiet, hairline, grid, cpu, memory, power, power_soft, fill, fill_strong, signal,
+            selection, ground, panel, ink, quiet, hairline, grid, claude, codex, cpu, memory, power, power_soft, fill, fill_strong, signal,
             title, body, body_strong, small,
         }
     }

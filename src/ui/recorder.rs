@@ -230,7 +230,10 @@ impl Reading {
     /// Every line has a fixed height, so the ones below never move.
     fn line(&mut self, text: &str, alert: bool) {
         let t = theme();
-        let style = if alert { &t.note_signal } else { &t.note };
+        self.styled(text, if alert { &t.note_signal } else { &t.note });
+    }
+
+    fn styled(&mut self, text: &str, style: &Style) {
         style.draw(text, self.x, self.y, READING_W, 14.0);
         self.y += 14.0;
     }
@@ -331,7 +334,8 @@ fn draw_battery(l: &Latest, plot: &Plot, mut reading: Reading) {
     let on_battery = b.state == ChargeState::OnBattery;
     let input = fmt_input(b);
     let second = if on_battery { fmt_target(b) } else { input.clone().unwrap_or_default() };
-    reading.line(&second, false);
+    if on_battery && matches!(b.time_to_target, TimeToTarget::Estimate { .. }) { reading.styled(&second, &theme().note_charging) }
+    else { reading.line(&second, false) }
     reading.line(&os_line(b).unwrap_or_default(), false);
     if let (true, Some(i)) = (on_battery, input) { reading.line(&i, false); }
 }

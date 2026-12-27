@@ -7,6 +7,9 @@ const LATEST: &str = "https://api.github.com/repos/haribnadim1/penline/releases/
 const DOWNLOADS: &str = "https://github.com/haribnadim1/penline/releases/download/";
 /// For people who want to do it by hand, or when it cannot be done here.
 pub const PAGE: &str = "https://github.com/haribnadim1/penline/releases/latest";
+/// macOS guards apps against being changed by other apps, and sometimes by themselves.
+pub const BLOCKED: &str = "macOS did not let Penline replace itself. Click Open Settings, switch Penline on, then click Update again.";
+pub const PERMISSION_PAGE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles";
 const BUNDLE_ID: &str = "local.macmonitor";
 
 #[derive(Clone, Debug)]
@@ -97,14 +100,14 @@ pub fn install(release: &Release, app: &Path) -> Result<(), &'static str> {
         || plist_value(&info, "CFBundleShortVersionString").as_deref() != Some(release.version.as_str()) { return Err(BROKEN); }
 
     let old = folder.0.join("old.app");
-    fs::rename(app, &old).map_err(|_| "macOS did not let Penline replace itself.")?;
+    fs::rename(app, &old).map_err(|_| BLOCKED)?;
     if fs::rename(&new, app).is_err() {
         if fs::rename(&old, app).is_err() {
             // Keep the folder: it holds the only copy.
             std::mem::forget(folder);
             return Err("The update failed. Please download Penline again.");
         }
-        return Err("macOS did not let Penline replace itself.");
+        return Err(BLOCKED);
     }
     Ok(())
 }

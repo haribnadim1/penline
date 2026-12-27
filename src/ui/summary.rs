@@ -1,6 +1,6 @@
 //! The small summary under the menu bar icon, and the icon itself.
-use super::theme::{Style, fill, rect, theme};
-use crate::{explain::*, model::*};
+use super::{ai, theme::{Style, fill, rect, theme}};
+use crate::{explain::*, model::*, usage::{Limit, Side, Usage}};
 use block2::RcBlock;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::Bool};
 use objc2_app_kit::*;
@@ -8,7 +8,9 @@ use objc2_foundation::*;
 use std::{cell::RefCell, time::{Duration, Instant}};
 
 pub const WIDTH: f64 = 288.0;
-pub const HEIGHT: f64 = 262.0;
+/// Without any AI limits. Each one shown adds a row.
+const HEIGHT: f64 = 214.0;
+const AI_ROW: f64 = 32.0;
 /// Room at the bottom for the buttons.
 pub const BUTTONS_H: f64 = 46.0;
 const PAD: f64 = 16.0;
@@ -21,15 +23,21 @@ pub struct Brief {
     cpu: CpuTotal,
     memory: Memory,
     battery: Option<Battery>,
-    most_cpu: Option<(String, String)>,
-    most_memory: Option<(String, String)>,
+}
+
+#[derive(Default)]
+pub struct Shown { brief: RefCell<Option<Brief>>, usage: RefCell<Usage> }
+
+/// The whole summary, buttons included.
+pub fn height(usage: &Usage) -> f64 {
+    match usage.shown().count() { 0 => HEIGHT, n => HEIGHT + 10.0 + AI_ROW * n as f64 }
 }
 
 define_class!(
     // SAFETY: NSView may be subclassed freely; no Drop impl.
     #[unsafe(super(NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = RefCell<Option<Brief>>]
+    #[ivars = Shown]
     pub struct Summary;
 
     impl Summary {
@@ -41,15 +49,11 @@ define_class!(
     }
 );
 
-fn top(groups: &[Group], m: Metric) -> Option<(&Group, f64)> {
-    groups.iter().filter_map(|g| Some((g, g.value(m)?))).max_by(|a, b| a.1.total_cmp(&b.1))
-}
-
 impl Summary {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(RefCell::new(None));
+        let this = Self::alloc(mtm).set_ivars(Shown::default());
         // SAFETY: initWithFrame: is NSView's designated initialiser.
-        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0.0, 0.0, WIDTH, HEIGHT)] };
+        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0.0, 0.0, WIDTH, HEIGHT - BUTTONS_H)] };
         this.setAccessibilityElement(true);
         // SAFETY: the role constant is always present.
         this.setAccessibilityRole(Some(unsafe { NSAccessibilityImageRole }));
@@ -62,26 +66,30 @@ impl Summary {
             at: s.at,
             title: headline(s).title,
             cpu: s.cpu, memory: s.memory, battery: s.battery,
-            most_cpu: top(&s.groups, Metric::Cpu).map(|(g, v)| (g.name.clone(), fmt_cpu(v))),
-            most_memory: top(&s.groups, Metric::Memory).map(|(g, v)| (g.name.clone(), fmt_bytes(v as u64))),
         };
         let mut words = format!("{} CPU {:.0}%. Memory {} of {}.", brief.title, s.cpu.busy(), fmt_bytes(s.memory.used), fmt_bytes(s.memory.total));
         if let Some(b) = &s.battery { words += &format!(" Battery {}%. {}.", b.percent, fmt_power(b)); }
+        words += &ai::words(&self.ivars().usage.borrow());
         self.setAccessibilityLabel(Some(&NSString::from_str(&words)));
-        *self.ivars().borrow_mut() = Some(brief);
+        *self.ivars().brief.borrow_mut() = Some(brief);
+        self.setNeedsDisplay(true);
+    }
+
+    pub fn update_usage(&self, usage: &Usage) {
+        *self.ivars().usage.borrow_mut() = usage.clone();
         self.setNeedsDisplay(true);
     }
 
     /// Call when it opens. The next reading arrives within about a second.
     pub fn drop_stale(&self) {
-        let stale = self.ivars().borrow().as_ref().is_some_and(|b| b.at.elapsed() > STALE);
-        if stale { *self.ivars().borrow_mut() = None; }
+        let stale = self.ivars().brief.borrow().as_ref().is_some_and(|b| b.at.elapsed() > STALE);
+        if stale { *self.ivars().brief.borrow_mut() = None; }
         self.setNeedsDisplay(true);
     }
 
     fn draw(&self) {
         let (t, w) = (theme(), WIDTH - 2.0 * PAD);
-        let brief = self.ivars().borrow();
+        let (brief, usage) = (self.ivars().brief.borrow(), self.ivars().usage.borrow());
         let Some(b) = brief.as_ref() else { return t.label.draw("Reading...", PAD, 14.0, w, 17.0) };
         t.label.draw(&b.title, PAD, 14.0, w, 17.0);
 
@@ -98,15 +106,25 @@ impl Summary {
             let style = if line.starts_with("Charging") { &t.note_charging } else { &t.note_ink };
             style.draw(&line, PAD, 134.0, w, 14.0);
             let second = if b.state == ChargeState::OnBattery { Some(fmt_target(b)) } else { fmt_input(b) };
-            t.note.draw(&second.unwrap_or_default(), PAD, 149.0, w, 14.0);
+            let style = if matches!(b.time_to_target, TimeToTarget::Estimate { .. }) { &t.note_charging } else { &t.note };
+            style.draw(&second.unwrap_or_default(), PAD, 149.0, w, 14.0);
         }
 
-        fill(&t.hairline, PAD, 171.0, w, 0.5);
-        for (y, label, most) in [(178.0, "Most memory", &b.most_memory), (195.0, "Most CPU", &b.most_cpu)] {
-            let Some((name, value)) = most else { continue };
-            t.note.draw(label, PAD, y, 80.0, 14.0);
-            t.note_ink.draw(name, PAD + 80.0, y, w - 80.0 - 58.0, 14.0);
-            t.note_right.draw(value, WIDTH - PAD - 56.0, y, 56.0, 14.0);
+        if usage.shown().next().is_some() { fill(&t.hairline, PAD, 171.0, w, 0.5); }
+        let mut y = 182.0;
+        for (name, side) in usage.shown() {
+            // The five-hour limit, or the weekly one for plans that have no other.
+            let limit = match side { Side::Known(l) => l.five_hours.as_ref().map(|l| ("5 h", l)).or(l.week.as_ref().map(|l| ("Week", l))), _ => None };
+            let value = match (side, limit) {
+                (_, Some((_, l))) => format!("{:.0}% used", l.used),
+                (Side::Checking, _) => "checking…".into(),
+                _ => "not available".into(),
+            };
+            meter(y, name, &value, limit.map_or(0.0, |(_, l)| l.used / 100.0), ai::color(name));
+            if let Some((window, Limit { resets: Some(r), .. })) = limit {
+                t.note.draw(&format!("{window}, resets {r}"), PAD + 54.0, y + 2.0, w - 54.0 - 72.0, 14.0);
+            }
+            y += AI_ROW;
         }
     }
 }
@@ -117,7 +135,7 @@ fn meter(y: f64, name: &str, value: &str, share: f64, color: &NSColor) {
     t.unit.draw(name, PAD, y, 80.0, 17.0);
     right.draw(value, PAD + 80.0, y, w - 80.0, 17.0);
     fill(&t.grid, PAD, y + 19.0, w, 4.0);
-    fill(color, PAD, y + 19.0, (w * share.clamp(0.0, 1.0)).max(2.0), 4.0);
+    if share > 0.0 { fill(color, PAD, y + 19.0, (w * share.min(1.0)).max(2.0), 4.0); }
 }
 
 /// A yellow badge with the pen trace. Yellow on its own would vanish on a light menu bar.
