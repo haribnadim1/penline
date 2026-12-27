@@ -1,0 +1,12 @@
+//! Native AppKit window. Everything here runs on the main thread.
+mod app;
+mod capture;
+mod list;
+mod look;
+mod recorder;
+mod summary;
+mod theme;
+
+pub fn run() {
+    app::run();
+}

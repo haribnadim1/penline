@@ -1,0 +1,21 @@
+[package]
+name = "mac-monitor"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+libc = "0.2.192"
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-io-kit = "0.3.2"
+dispatch2 = "0.3.1"
+
+[profile.release]
+opt-level = "s"
+lto = false
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

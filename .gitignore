@@ -1,0 +1,5 @@
+/target/
+/dist/
+/.toolchain/
+.DS_Store
+/SPEC.md
