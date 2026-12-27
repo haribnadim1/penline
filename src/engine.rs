@@ -1,5 +1,5 @@
 //! Background sampling thread. Slows right down when the window cannot be seen.
-use crate::{model::*, power::PowerSampler, procs::ProcSampler, system::SystemSampler};
+use crate::{model::*, power::PowerSampler, procs::ProcSampler, system::SystemSampler, temps::Thermometer};
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex},
@@ -20,6 +20,7 @@ pub struct Engine { shared: Arc<(Mutex<Control>, Condvar)> }
 /// Holds all samplers. `--dump` uses it directly, without a thread.
 pub struct Sampler {
     sys: SystemSampler,
+    thermometer: Option<Thermometer>,
     procs: ProcSampler,
     power: PowerSampler,
     history: VecDeque<HistPoint>,
@@ -29,7 +30,7 @@ impl Default for Sampler { fn default() -> Self { Self::new() } }
 
 impl Sampler {
     pub fn new() -> Self {
-        Self { sys: SystemSampler::new(), procs: ProcSampler::new(), power: PowerSampler::new(), history: VecDeque::new() }
+        Self { sys: SystemSampler::new(), thermometer: Thermometer::new(), procs: ProcSampler::new(), power: PowerSampler::new(), history: VecDeque::new() }
     }
 
     /// `with_procs` false skips the process walk; returned groups are then empty.
@@ -54,7 +55,11 @@ impl Sampler {
         while self.history.front().is_some_and(|p| at.duration_since(p.at).as_secs() > HISTORY_SECONDS) {
             self.history.pop_front();
         }
-        Snapshot { at, cpu: cpu.unwrap_or_default(), memory, battery, groups, history: Arc::new(self.history.clone()) }
+        // Nobody sees it while hidden.
+        let thermometer = self.thermometer.as_ref().filter(|_| with_procs);
+        let chip_celsius = thermometer.and_then(Thermometer::chip);
+        let battery = battery.map(|b| Battery { temperature_c: thermometer.and_then(Thermometer::battery), ..b });
+        Snapshot { at, cpu: cpu.unwrap_or_default(), memory, battery, chip_celsius, groups, history: Arc::new(self.history.clone()) }
     }
 }
 

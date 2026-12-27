@@ -1,5 +1,5 @@
 //! Window, menus, and the flow from a snapshot to the screen.
-use super::{ai::{self, AiUsage}, capture::{Capture, Step}, look::{Look, Pane, Place}, list::{List, PAD, Selection}, recorder::{self, Recorder}, summary::{self, Summary}, theme::{MARGIN, fill, rect, theme}};
+use super::{ai::{self, AiUsage}, heat::{self, Heat}, capture::{Capture, Step}, look::{Look, Pane, Place}, list::{List, PAD, Selection}, recorder::{self, Recorder}, summary::{self, Summary}, theme::{MARGIN, fill, rect, theme}};
 use crate::{engine::Engine, explain::*, model::*, safety::quit_check, update, usage::{self, Usage}};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -108,6 +108,7 @@ struct Parts {
     ai_refresh: Retained<NSButton>,
     segments: Retained<NSSegmentedControl>,
     search: Retained<NSSearchField>,
+    heat: Retained<Heat>,
     list: Retained<List>,
     name: Label,
     about: Label,
@@ -141,8 +142,8 @@ impl Content {
         // SAFETY: initWithFrame: is NSView's designated initialiser.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0.0, 0.0, 900.0, 740.0)] };
         // In reading order, which is also the Tab order.
-        let views: [&NSView; 12] = [
-            &parts.title.field, &parts.detail.field, &parts.recorder, &parts.ai, &parts.ai_refresh, &parts.segments, &parts.search,
+        let views: [&NSView; 13] = [
+            &parts.title.field, &parts.detail.field, &parts.recorder, &parts.ai, &parts.ai_refresh, &parts.segments, &parts.heat, &parts.search,
             parts.list.scroll(), &parts.bar.view, &parts.name.field, &parts.about.field, &parts.quit,
         ];
         for v in views { this.addSubview(v); }
@@ -186,6 +187,7 @@ impl Content {
         let toolbar_y = recorder_y + recorder_h + GAP + ai_h;
         let segments = p.segments.frame().size;
         p.segments.setFrame(rect(MARGIN, toolbar_y + ((TOOLBAR_H - segments.height) / 2.0).floor(), segments.width, segments.height));
+        p.heat.setFrame(rect(MARGIN + w - 220.0 - 2.0 * GAP - heat::WIDTH, toolbar_y, heat::WIDTH, heat::HEIGHT));
         p.search.setFrame(rect(MARGIN + w - 220.0, toolbar_y, 220.0, TOOLBAR_H));
 
         // Wider than the margins by the cells' own padding, so the text lines up with everything else.
@@ -669,6 +671,7 @@ impl App {
             title: Label::new(&t.title, &t.ink, 1, mtm),
             detail: Label::new(&t.body, &t.quiet, 2, mtm),
             recorder: Recorder::new(mtm), ai: AiUsage::new(mtm),
+            heat: Heat::new(mtm),
             ai_refresh: self.refresh_button(mtm),
             segments,
             search,
@@ -693,6 +696,7 @@ impl App {
         if self.ivars().capture.is_none() && !self.window_visible() { return; }
         content.show_headline(&headline(&s));
         p.recorder.update(&s);
+        p.heat.update(&s);
         self.follow_pending();
         // Ends by refreshing the strip.
         p.list.update(s.groups);

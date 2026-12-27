@@ -2,6 +2,7 @@
 mod ai;
 mod app;
 mod capture;
+mod heat;
 mod list;
 mod look;
 mod recorder;

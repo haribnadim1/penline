@@ -18,6 +18,8 @@ pub struct Theme {
     pub quiet: Retained<NSColor>,
     pub hairline: Retained<NSColor>,
     pub grid: Retained<NSColor>,
+    /// Temperatures, green to red: the dot and the number.
+    pub heat: [(Retained<NSColor>, Style); 5],
     pub cpu: Retained<NSColor>,
     pub claude: Retained<NSColor>,
     pub codex: Retained<NSColor>,
@@ -156,6 +158,8 @@ impl Theme {
         let quiet = dynamic(0x55605B, 0x9BA6A1, 0x2C3431, 0xD2D9D6);
         let hairline = dynamic(0xCDD4D0, 0x343B38, 0x6F7974, 0x8E9994);
         let grid = dynamic(0xE1E6E3, 0x232927, 0xC4CBC7, 0x3E4643);
+        let heat = [(0x157F52, 0x3DD598), (0x557F00, 0xA6DE4B), (0x946D00, 0xFFCB2E), (0xC25200, 0xFF8A3D), (0xC62020, 0xFF4D4D)]
+            .map(|(on_light, on_dark)| dynamic(on_light, on_dark, on_light, on_dark));
         let claude = dynamic(0xF07018, 0xFF8A3D, 0xA84600, 0xFFB07A);
         let codex = dynamic(0xA100FF, 0xBC3BFF, 0x6A00A8, 0xDC97FF);
         let cpu = dynamic(0x0A7BD1, 0x4DB5FF, 0x00508F, 0x8ACFFF);
@@ -184,6 +188,7 @@ impl Theme {
             [Style::new(font, color, align), Style::new(font, &on_selection, align)]
         };
         Self {
+            heat: heat.map(|c| { let s = Style::new(&body_strong, &c, left); (c, s) }),
             label: Style::new(&body_strong, &ink, left),
             charging: Style::new(&body_strong, &purple, left),
             note_charging: Style::new(&small, &purple, left),

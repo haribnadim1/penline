@@ -146,6 +146,8 @@ pub struct Snapshot {
     pub memory: Memory,
     /// None on a Mac without a battery.
     pub battery: Option<Battery>,
+    /// Hottest spot on the chip. None if the Mac does not tell.
+    pub chip_celsius: Option<f64>,
     /// Unsorted. The UI sorts.
     pub groups: Vec<Group>,
     pub history: Arc<VecDeque<HistPoint>>,

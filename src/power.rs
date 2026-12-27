@@ -395,7 +395,7 @@ impl PowerSampler {
             time_to_target: self.estimator.time_to(&reading, target_percent),
             cycles: s.cycles,
             health_percent: s.health_percent,
-            // The registry has a Temperature, but Apple documents no unit for it.
+            // The registry has a Temperature, but Apple documents no unit for it. The engine asks the sensors.
             temperature_c: None,
         })
     }

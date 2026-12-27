@@ -37,6 +37,7 @@ A small yellow icon lives in your menu bar. Click it for the short story: how bu
 - **Every app in one line.** Helper processes are counted with the app they belong to. Open an app to see each one.
 - **What is that process?** Short explanations for many of the strange macOS names.
 - **Claude and Codex limits.** The five-hour limit in the menu bar summary, and the weekly one in the full window, with the time each resets. Only shown if you use them. See [AI usage](#ai-usage).
+- **CPU and battery temperature.** Green when cool, red when hot.
 - **Search and sort** by CPU, memory or energy.
 - **Three looks: Glass, White and Black.** Light mode, or a true black dark mode for OLED screens. Switch at the top right of the window. CPU is blue, memory is green, battery and energy are yellow. Red-orange always means "look here".
 

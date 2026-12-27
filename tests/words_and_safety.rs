@@ -32,7 +32,7 @@ fn snap(cpu: &[f64], groups: Vec<Group>) -> Snapshot {
         at: start + Duration::from_secs(2 * cpu.len().saturating_sub(1) as u64),
         cpu: CpuTotal { user: cpu.last().copied().unwrap_or(0.0), system: 0.0, cores: 8 },
         memory: Memory { total: 8 * GB, used: 5 * GB, swap_used: 3 * GB, swap_total: 4 * GB, ..Default::default() },
-        battery: None, groups,
+        battery: None, chip_celsius: None, groups,
         history: Arc::new(cpu.iter().enumerate().map(|(i, v)| point(i, *v)).collect()),
     }
 }
