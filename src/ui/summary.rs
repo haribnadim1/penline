@@ -94,7 +94,9 @@ impl Summary {
         if let Some(b) = &b.battery {
             let low = b.state == ChargeState::OnBattery && b.percent <= 20;
             meter(106.0, "Battery", &format!("{}%", b.percent), f64::from(b.percent) / 100.0, if low { &t.signal } else { &t.power });
-            t.note_ink.draw(&fmt_power(b), PAD, 134.0, w, 14.0);
+            let line = fmt_power(b);
+            let style = if line.starts_with("Charging") { &t.note_charging } else { &t.note_ink };
+            style.draw(&line, PAD, 134.0, w, 14.0);
             let second = if b.state == ChargeState::OnBattery { Some(fmt_target(b)) } else { fmt_input(b) };
             t.note.draw(&second.unwrap_or_default(), PAD, 149.0, w, 14.0);
         }

@@ -1,6 +1,6 @@
 //! Window, menus, and the flow from a snapshot to the screen.
 use super::{capture::{Capture, Step}, look::{Look, Pane, Place}, list::{List, PAD, Selection}, recorder::{self, Recorder}, summary::{self, Summary}, theme::{MARGIN, fill, rect, theme}};
-use crate::{engine::Engine, explain::*, model::*, safety::quit_check};
+use crate::{engine::Engine, explain::*, model::*, safety::quit_check, update};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::{
@@ -13,7 +13,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -227,6 +227,7 @@ struct AppIvars {
     /// Behind the window and behind the summary.
     panes: RefCell<Vec<Pane>>,
     looks: OnceCell<Retained<NSSegmentedControl>>,
+    updater: OnceCell<Retained<NSButton>>,
     status: OnceCell<Retained<NSStatusItem>>,
     popover: OnceCell<Retained<NSPopover>>,
     summary: OnceCell<Retained<Summary>>,
@@ -311,6 +312,9 @@ define_class!(
         #[unsafe(method(quitSelected:))]
         fn quit_selected(&self, _sender: Option<&AnyObject>) { self.ask_to_quit(); }
 
+        #[unsafe(method(checkForUpdate:))]
+        fn check_clicked(&self, _sender: Option<&AnyObject>) { self.check_for_update(); }
+
         #[unsafe(method(lookFromSegment:))]
         fn look_from_segment(&self, sender: &NSSegmentedControl) {
             let Some((look, name)) = usize::try_from(sender.selectedSegment()).ok().and_then(|i| Look::ALL.get(i)) else { return };
@@ -393,6 +397,7 @@ impl App {
             ready: Cell::new(false),
             panes: RefCell::default(),
             looks: OnceCell::new(),
+            updater: OnceCell::new(),
             status: OnceCell::new(),
             popover: OnceCell::new(),
             summary: OnceCell::new(),
@@ -488,14 +493,103 @@ impl App {
         looks.sizeToFit();
         let size = looks.frame().size;
         let holder = NSView::new(mtm);
-        holder.setFrame(rect(0.0, 0.0, size.width + MARGIN, TITLE_BAR));
-        looks.setFrameOrigin(NSPoint::new(0.0, ((TITLE_BAR - size.height) / 2.0).floor()));
+        // SAFETY: as above.
+        let updater = unsafe { NSButton::buttonWithTitle_target_action(ns_string!("Checking…"), Some(self), Some(sel!(checkForUpdate:)), mtm) };
+        updater.setControlSize(NSControlSize::Small);
+        updater.setFont(Some(&theme().small));
+        updater.setToolTip(Some(ns_string!("Look for a newer Penline on GitHub")));
+        // Sized for its longest title, so nothing moves while it works.
+        updater.sizeToFit();
+        let button = updater.frame().size;
+        updater.setTitle(ns_string!("Update"));
+        updater.setFrameOrigin(NSPoint::new(0.0, ((TITLE_BAR - button.height) / 2.0).floor()));
+        let x = button.width + GAP;
+        holder.setFrame(rect(0.0, 0.0, x + size.width + MARGIN, TITLE_BAR));
+        looks.setFrameOrigin(NSPoint::new(x, ((TITLE_BAR - size.height) / 2.0).floor()));
+        holder.addSubview(&updater);
         holder.addSubview(&looks);
+        let _ = self.ivars().updater.set(updater);
         let accessory = NSTitlebarAccessoryViewController::new(mtm);
         accessory.setView(&holder);
         accessory.setLayoutAttribute(NSLayoutAttribute::Trailing);
         window.addTitlebarAccessoryViewController(&accessory);
         let _ = self.ivars().looks.set(looks);
+    }
+
+    // ---- Update ----
+
+    fn updating(&self, title: Option<&str>) {
+        let Some(b) = self.ivars().updater.get() else { return };
+        b.setTitle(&NSString::from_str(title.unwrap_or("Update")));
+        b.setEnabled(title.is_none());
+    }
+
+    fn check_for_update(&self) {
+        if self.ivars().updater.get().is_none_or(|b| !b.isEnabled()) { return; }
+        self.open_window(); // The menu works without a window, the answer needs one.
+        self.updating(Some("Checking…"));
+        std::thread::spawn(|| {
+            let found = update::latest();
+            DispatchQueue::main().exec_async(move || if let Some(a) = app() { a.show_update(found); });
+        });
+    }
+
+    fn show_update(&self, found: Result<update::Release, &'static str>) {
+        self.updating(None);
+        let bundle = NSBundle::mainBundle();
+        let mine = bundle.objectForInfoDictionaryKey(ns_string!("CFBundleShortVersionString"))
+            .and_then(|v| v.downcast::<NSString>().ok()).map_or_else(|| env!("CARGO_PKG_VERSION").to_string(), |v| v.to_string());
+        let release = match found {
+            Ok(r) => r,
+            Err(why) => return self.update_failed(why),
+        };
+        if update::parse_version(&release.version) <= update::parse_version(&mine) {
+            return self.ask("Penline is up to date", &format!("You have version {mine}."), &["OK"], |_| {});
+        }
+        let title = format!("Update to Penline {}?", release.version);
+        self.ask(&title, &format!("You have version {mine}. Penline downloads the new one from GitHub and opens again by itself."),
+            &["Update", "Not Now"], move |a| a.install_update(release.clone()));
+    }
+
+    fn install_update(&self, release: update::Release) {
+        self.updating(Some("Updating…"));
+        let path = PathBuf::from(NSBundle::mainBundle().bundlePath().to_string());
+        std::thread::spawn(move || {
+            let done = update::install(&release, &path);
+            DispatchQueue::main().exec_async(move || {
+                let Some(a) = app() else { return };
+                match done {
+                    Ok(()) => {
+                        update::reopen_after_quit(&path);
+                        NSApplication::sharedApplication(a.mtm()).terminate(None);
+                    }
+                    Err(why) => { a.updating(None); a.update_failed(why); }
+                }
+            });
+        });
+    }
+
+    fn update_failed(&self, why: &str) {
+        self.ask("Penline was not updated", why, &["Open Download Page", "Cancel"], |_| {
+            if let Some(url) = NSURL::URLWithString(&NSString::from_str(update::PAGE)) { NSWorkspace::sharedWorkspace().openURL(&url); }
+        });
+    }
+
+    /// A question on the window. `yes` runs if the first button is chosen.
+    fn ask(&self, title: &str, text: &str, buttons: &[&str], yes: impl Fn(&App) + 'static) {
+        let Some(window) = self.ivars().window.get() else { return };
+        let alert = NSAlert::new(self.mtm());
+        alert.setMessageText(&NSString::from_str(title));
+        alert.setInformativeText(&NSString::from_str(text));
+        for (i, b) in buttons.iter().enumerate() {
+            let button = alert.addButtonWithTitle(&NSString::from_str(b));
+            if i == 1 { button.setKeyEquivalent(ns_string!("\u{1b}")); }
+        }
+        let answer = RcBlock::new(move |response: NSModalResponse| {
+            if response != NSAlertFirstButtonReturn { return; }
+            if let Some(a) = app() { yes(&a); }
+        });
+        alert.beginSheetModalForWindow_completionHandler(window, Some(&answer));
     }
 
     fn saved_look(&self) -> Look {
@@ -508,6 +602,7 @@ impl App {
         // The whole app follows: window, summary and questions.
         NSApplication::sharedApplication(self.mtm()).setAppearance(look.appearance().as_deref());
         for pane in self.ivars().panes.borrow().iter() { pane.wear(look); }
+        if let Some(p) = self.ivars().popover.get() { p.setAppearance(look.appearance().as_deref()); }
         if let Some(p) = self.parts() { p.bar.wear(look); }
         if let Some(c) = self.ivars().looks.get() { c.setSelectedSegment(look as isize); }
     }
@@ -814,6 +909,7 @@ impl App {
 
         let main = submenu(&bar, "Penline");
         add(&main, "About Penline", Some(sel!(orderFrontStandardAboutPanel:)), "");
+        add(&main, "Check for Update…", Some(sel!(checkForUpdate:)), "");
         separator(&main);
         add(&main, "Hide Penline", Some(sel!(hide:)), "h");
         add(&main, "Hide Others", Some(sel!(hideOtherApplications:)), "h")

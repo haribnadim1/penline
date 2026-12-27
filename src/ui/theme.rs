@@ -35,6 +35,9 @@ pub struct Theme {
     pub small: Retained<NSFont>,
 
     pub label: Style,
+    /// The charging line, orange: large in the window, small in the summary.
+    pub charging: Style,
+    pub note_charging: Style,
     pub note: Style,
     pub note_ink: Style,
     pub note_right: Style,
@@ -146,6 +149,7 @@ impl Theme {
         let ground = dynamic(0xFFFFFF, 0x000000, 0xFFFFFF, 0x000000);
         let panel = dynamic(0xF4F6F5, 0x101211, 0xFFFFFF, 0x000000);
         let selection = dynamic(0xD9DFDC, 0x303836, 0xC4CDC9, 0x46504D);
+        let orange = dynamic(0xDB6300, 0xFF9F2E, 0x7A3400, 0xFFBE70);
         let ink = dynamic(0x1B211F, 0xE6EBE8, 0x000000, 0xFFFFFF);
         let quiet = dynamic(0x55605B, 0x9BA6A1, 0x2C3431, 0xD2D9D6);
         let hairline = dynamic(0xCDD4D0, 0x343B38, 0x6F7974, 0x8E9994);
@@ -177,6 +181,8 @@ impl Theme {
         };
         Self {
             label: Style::new(&body_strong, &ink, left),
+            charging: Style::new(&body_strong, &orange, left),
+            note_charging: Style::new(&small, &orange, left),
             note: Style::new(&small, &quiet, left),
             note_ink: Style::new(&small, &ink, left),
             note_right: Style::new(&small, &quiet, right),

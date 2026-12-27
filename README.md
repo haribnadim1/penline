@@ -44,8 +44,8 @@ A small yellow icon lives in your menu bar. Click it for the short story: how bu
 - **Native.** Real Mac controls through AppKit. No Electron and no web view.
 - **Nearly asleep when hidden:** 0.01 s of processor time in 4 minutes.
 - **About 1.6% of one core** with the window open, plus about 0.9% for the macOS tools it reads from.
-- **Private.** No account, no tracking. Penline has no network code.
-- **Safe.** It only reads. The one exception is Quit: you pick an app and confirm, and Penline asks it to quit. It never force-quits, and does not offer Quit for parts of macOS.
+- **Private.** No account, no tracking. Penline goes online only when you click Update, and then only to GitHub.
+- **Safe.** It only reads. Apart from updating itself when you ask, the one exception is Quit: you pick an app and confirm, and Penline asks it to quit. It never force-quits, and does not offer Quit for parts of macOS.
 
 These were measured on a MacBook Air M2 with 8 GB. See [Measured cost](#measured-cost) for how, and what is not measured yet.
 
@@ -64,6 +64,8 @@ You need a Mac with Apple Silicon (M1 or newer) and macOS 26 or newer. It was ma
 1. Download `Penline.zip` from [Releases](../../releases/latest) and double-click it to unpack.
 2. Move `Penline.app` to Applications and open it. macOS will say it cannot check the app, because it is not signed with a paid Apple developer account.
 3. Go to System Settings > Privacy & Security, scroll down, and click **Open Anyway**. You only do this once.
+
+**Updating:** click **Update** at the top of the window. Penline looks on GitHub, asks you, checks the download against the checksum GitHub lists, swaps itself and opens again. It never checks on its own. Version 1.0.0 has no Update button, so download once more from there.
 
 If you would rather not trust a download, build it yourself from the code here.
 

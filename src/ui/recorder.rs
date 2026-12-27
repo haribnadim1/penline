@@ -238,9 +238,10 @@ impl Reading {
     /// The line about watts: as large as the labels, unless it would not fit.
     fn power(&mut self, text: &str) {
         let t = theme();
-        let fits = t.label.size(text).width <= READING_W;
-        if fits { t.label.draw(text, self.x, self.y, READING_W, 17.0); }
-        else { t.note_ink.draw(text, self.x, self.y + 1.0, READING_W, 14.0); }
+        let (large, small) = if text.starts_with("Charging") { (&t.charging, &t.note_charging) } else { (&t.label, &t.note_ink) };
+        let fits = large.size(text).width <= READING_W;
+        if fits { large.draw(text, self.x, self.y, READING_W, 17.0); }
+        else { small.draw(text, self.x, self.y + 1.0, READING_W, 14.0); }
         self.y += 17.0;
     }
 }
