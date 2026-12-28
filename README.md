@@ -18,7 +18,9 @@ CPU, memory, battery, charging watts and heavy apps, one click from your menu ba
 
 ### Watch it in 40 seconds
 
-<a href="docs/penline.mp4"><img src="docs/video.jpg" width="820" alt="Play the 40 second Penline video, with sound"></a>
+<a href="../../raw/main/docs/penline.mp4"><img src="docs/video.jpg" width="820" alt="Download the 40 second Penline video, with sound"></a>
+
+<sub>Click to download the video. 3 MB, with sound.</sub>
 
 </div>
 
