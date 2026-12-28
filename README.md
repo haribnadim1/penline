@@ -16,6 +16,10 @@ CPU, memory, battery, charging watts and heavy apps, one click from your menu ba
   <img src="docs/white.png" width="820" alt="Penline window with CPU, memory and battery history above a list of running apps">
 </picture>
 
+### Watch it in 40 seconds
+
+<a href="docs/penline.mp4"><img src="docs/video.jpg" width="820" alt="Play the 40 second Penline video, with sound"></a>
+
 </div>
 
 ## Your Mac, one click away
