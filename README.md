@@ -90,6 +90,8 @@ curl -fL https://github.com/haribnadim1/penline/releases/latest/download/Penline
 
 It downloads the newest Penline from this page, puts it in **Applications** and opens it. You do not need Claude, Codex or anything else installed. macOS does not show its "cannot check the app" question for apps installed this way, so use it only if you trust this page.
 
+Already have Penline open? Quit it first, or click **Update** in its window instead.
+
 ### Or by hand
 
 1. Download `Penline.zip` from [Releases](../../releases/latest), double-click it, and drag `Penline.app` to **Applications**.
