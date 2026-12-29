@@ -80,6 +80,18 @@ The pictures are drawn by the app itself with real readings. On a real screen, G
 
 You need a Mac with Apple Silicon (M1 or newer) and macOS 26 or newer. It was made and tested on a MacBook Air M2.
 
+### Fastest: one line in Terminal
+
+Open **Terminal** (press Command and Space, type `Terminal`, press Return). Paste this and press Return:
+
+```bash
+curl -fL https://github.com/haribnadim1/penline/releases/latest/download/Penline.zip -o /tmp/Penline.zip && ditto -x -k /tmp/Penline.zip /Applications && open /Applications/Penline.app
+```
+
+It downloads the newest Penline from this page, puts it in **Applications** and opens it. You do not need Claude, Codex or anything else installed. macOS does not show its "cannot check the app" question for apps installed this way, so use it only if you trust this page.
+
+### Or by hand
+
 1. Download `Penline.zip` from [Releases](../../releases/latest), double-click it, and drag `Penline.app` to **Applications**.
 2. Open Penline. macOS says it cannot check the app. Click **Done**.
 3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
