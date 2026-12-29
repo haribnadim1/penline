@@ -1,5 +1,5 @@
 //! Window, menus, and the flow from a snapshot to the screen.
-use super::{ai::{self, AiUsage}, heat::{self, Heat}, capture::{Capture, Step}, look::{Look, Pane, Place}, list::{List, PAD, Selection}, recorder::{self, Recorder}, summary::{self, Summary}, theme::{MARGIN, fill, rect, theme}};
+use super::{ai::{self, AiUsage}, heat::{self, Heat}, capture::{Capture, Step}, look::{Look, Pane, Place}, list::{List, PAD, Selection}, panel::{self, SummaryPanel}, recorder::{self, Recorder}, summary::{self, Summary}, theme::{MARGIN, fill, rect, theme}};
 use crate::{engine::Engine, explain::*, model::*, safety::quit_check, update, usage::{self, Usage}};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -14,6 +14,7 @@ use objc2_foundation::*;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     path::{Path, PathBuf},
+    ptr::NonNull,
     time::{Duration, Instant},
 };
 
@@ -57,6 +58,15 @@ pub fn sort_by(m: Metric) {
 
 pub fn selection_changed() {
     if let Some(a) = app() { a.show_selection(); }
+}
+
+pub fn close_summary() {
+    if let Some(a) = app() { a.close_summary(); }
+}
+
+/// The summary lost the keyboard, or there was a click in another app.
+pub fn clicked_away() {
+    if let Some(a) = app() { a.clicked_away(); }
 }
 
 pub fn run() {
@@ -251,7 +261,9 @@ struct AppIvars {
     looks: OnceCell<Retained<NSSegmentedControl>>,
     updater: OnceCell<Retained<NSButton>>,
     status: OnceCell<Retained<NSStatusItem>>,
-    popover: OnceCell<Retained<NSPopover>>,
+    panel: OnceCell<Retained<SummaryPanel>>,
+    /// Sees clicks in other apps, only while the summary is open.
+    clicks: RefCell<Option<Retained<AnyObject>>>,
     summary: OnceCell<Retained<Summary>>,
     capture: Option<Capture>,
 }
@@ -283,11 +295,6 @@ define_class!(
 
         #[unsafe(method(applicationDidUnhide:))]
         fn unhidden(&self, _note: &NSNotification) { self.update_visibility(); }
-    }
-
-    unsafe impl NSPopoverDelegate for App {
-        #[unsafe(method(popoverDidClose:))]
-        fn summary_closed(&self, _note: &NSNotification) { self.update_visibility(); }
     }
 
     unsafe impl NSWindowDelegate for App {
@@ -356,7 +363,7 @@ define_class!(
 
         #[unsafe(method(openDetails:))]
         fn open_details(&self, _sender: Option<&AnyObject>) {
-            if let Some(p) = self.ivars().popover.get() { p.close(); }
+            self.close_summary();
             self.open_window();
         }
     }
@@ -432,7 +439,8 @@ impl App {
             looks: OnceCell::new(),
             updater: OnceCell::new(),
             status: OnceCell::new(),
-            popover: OnceCell::new(),
+            panel: OnceCell::new(),
+            clicks: RefCell::new(None),
             summary: OnceCell::new(),
             capture,
         });
@@ -636,7 +644,7 @@ impl App {
         // The whole app follows: window, summary and questions.
         NSApplication::sharedApplication(self.mtm()).setAppearance(look.appearance().as_deref());
         for pane in self.ivars().panes.borrow().iter() { pane.wear(look); }
-        if let Some(p) = self.ivars().popover.get() { p.setAppearance(look.appearance().as_deref()); }
+        if let Some(p) = self.ivars().panel.get() { p.setAppearance(look.appearance().as_deref()); }
         if let Some(p) = self.parts() { p.bar.wear(look); }
         if let Some(c) = self.ivars().looks.get() { c.setSelectedSegment(look as isize); }
     }
@@ -772,10 +780,12 @@ impl App {
         if let Some(s) = iv.summary.get() {
             s.update_usage(&usage);
             let size = NSSize::new(summary::WIDTH, summary::height(&usage));
-            // SAFETY: the summary's superview is the popover's content view, which outlives this call.
-            if let Some(v) = unsafe { s.superview() } { v.setFrameSize(size); }
+            if let Some(p) = iv.panel.get() {
+                // Grows down from the menu bar.
+                let old = p.frame();
+                p.setFrame_display(rect(old.origin.x, old.origin.y + old.size.height - size.height, size.width, size.height), true);
+            }
             s.setFrame(rect(0.0, summary::BUTTONS_H, size.width, size.height - summary::BUTTONS_H));
-            if let Some(p) = iv.popover.get() { p.setContentSize(size); }
             if let Some(b) = iv.refresh.get() { b.setHidden(usage.shown().next().is_none()); }
         }
         *iv.usage.borrow_mut() = usage;
@@ -798,7 +808,7 @@ impl App {
 
     // ---- Menu bar ----
 
-    fn summary_open(&self) -> bool { self.ivars().popover.get().is_some_and(|p| p.isShown()) }
+    fn summary_open(&self) -> bool { self.ivars().panel.get().is_some_and(|p| p.isVisible()) }
 
     fn build_summary(&self, mtm: MainThreadMarker) {
         use summary::{BUTTONS_H, WIDTH};
@@ -844,29 +854,50 @@ impl App {
         for v in [&*body as &NSView, &quit, &refresh, &details] { view.addSubview(v); }
         let _ = self.ivars().refresh.set(refresh);
 
-        let controller = NSViewController::new(mtm);
-        controller.setView(&view);
-        let popover = NSPopover::new(mtm);
-        popover.setBehavior(NSPopoverBehavior::Transient);
-        popover.setAnimates(false);
-        popover.setContentSize(NSSize::new(WIDTH, height));
-        popover.setContentViewController(Some(&controller));
-        popover.setDelegate(Some(ProtocolObject::from_ref(self)));
         let _ = self.ivars().status.set(status);
         let _ = self.ivars().summary.set(body);
-        let _ = self.ivars().popover.set(popover);
+        let _ = self.ivars().panel.set(SummaryPanel::new(&view, mtm));
+    }
+
+    /// Where the icon is on the screen, and the screen it is on.
+    fn icon_place(&self) -> Option<(NSRect, NSRect)> {
+        let button = self.ivars().status.get()?.button(self.mtm())?;
+        let window = button.window()?;
+        let icon = window.convertRectToScreen(button.convertRect_toView(button.bounds(), None));
+        Some((icon, window.screen().or_else(|| NSScreen::mainScreen(self.mtm()))?.frame()))
     }
 
     fn show_summary(&self) {
         let iv = self.ivars();
-        let (Some(popover), Some(status), Some(body)) = (iv.popover.get(), iv.status.get(), iv.summary.get()) else { return };
-        if popover.isShown() { return popover.close(); }
-        let Some(button) = status.button(self.mtm()) else { return };
+        if self.summary_open() { return self.close_summary(); }
+        let (Some(panel), Some(body), Some((icon, screen))) = (iv.panel.get(), iv.summary.get(), self.icon_place()) else { return };
         body.drop_stale();
-        popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
-        // Lets a click anywhere else close it.
-        if let Some(w) = body.window() { w.makeKeyWindow(); }
+        panel.setFrame_display(panel::place(icon, screen, panel.frame().size), true);
+        // Penline does not become the active app, so the desktop and the big window stay as they are.
+        panel.orderFrontRegardless();
+        panel.makeKeyWindow();
+        // Otherwise Quit has the focus, and the space bar would press it.
+        panel.makeFirstResponder(None);
+        let away = RcBlock::new(|_: NonNull<NSEvent>| clicked_away());
+        *iv.clicks.borrow_mut() = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
+            NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown, &away);
         self.update_visibility();
+    }
+
+    fn close_summary(&self) {
+        // Taken out first: hiding the panel comes back here through `clicked_away`.
+        let clicks = self.ivars().clicks.borrow_mut().take();
+        // SAFETY: this is the monitor made in `show_summary`, removed once.
+        if let Some(m) = clicks { unsafe { NSEvent::removeMonitor(&m) } }
+        if !self.summary_open() { return; }
+        if let Some(p) = self.ivars().panel.get() { p.orderOut(None); }
+        self.update_visibility();
+    }
+
+    fn clicked_away(&self) {
+        let pressed = NSEvent::pressedMouseButtons() != 0;
+        if self.icon_place().is_some_and(|(icon, _)| panel::is_icon_press(icon, NSEvent::mouseLocation(), pressed)) { return; }
+        self.close_summary();
     }
 
     fn open_window(&self) {

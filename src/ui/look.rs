@@ -132,7 +132,7 @@ impl Pane {
     }
 
     pub fn wear(&self, look: Look) {
-        // Said outright: a popover would otherwise take after the menu bar, not the app.
+        // Said outright: the summary would otherwise follow the Mac's light or dark mode, not the app.
         self.view.setAppearance(look.appearance().as_deref());
         self.blur.setHidden(look != Look::Glass);
         self.sheen.ivars().look.set(look);
